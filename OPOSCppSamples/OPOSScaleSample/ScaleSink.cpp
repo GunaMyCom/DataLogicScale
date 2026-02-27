@@ -112,25 +112,25 @@ HRESULT ScaleSink::ErrorEvent(long ResultCode, long ResultCodeExtended, long Err
 	return S_OK;
 }
 
-HRESULT ScaleSink::StatusUpdateEvent(long Data)
-{
-	if (Data == SCAL_SUE_STABLE_WEIGHT)
-		std::cout << WeightFormat(scale.ScaleLiveWeight) << std::endl;
-	else if (Data == SCAL_SUE_WEIGHT_UNSTABLE)
-		std::cout << "Scale weight unstable" << std::endl;
-	else if (Data == SCAL_SUE_WEIGHT_ZERO)
-		std::cout << WeightFormat(scale.ScaleLiveWeight) << std::endl;
-	else if (Data == SCAL_SUE_WEIGHT_OVERWEIGHT)
-		std::cout << "Weight limit exceeded." << std::endl;
-	else if (Data == SCAL_SUE_NOT_READY)
-		std::cout << "Scale not ready." << std::endl;
-	else if (Data == SCAL_SUE_WEIGHT_UNDER_ZERO)
-		std::cout << "Scale under zero weight." << std::endl;
-	else
-		std::cout << "Unknown status [" << Data << "]" << std::endl;
-
-	return S_OK;
-}
+//HRESULT ScaleSink::StatusUpdateEvent(long Data)
+//{
+//	if (Data == SCAL_SUE_STABLE_WEIGHT)
+//		std::cout << WeightFormat(scale.ScaleLiveWeight) << std::endl;
+//	else if (Data == SCAL_SUE_WEIGHT_UNSTABLE)
+//		std::cout << "Scale weight unstable" << std::endl;
+//	else if (Data == SCAL_SUE_WEIGHT_ZERO)
+//		std::cout << WeightFormat(scale.ScaleLiveWeight) << std::endl;
+//	else if (Data == SCAL_SUE_WEIGHT_OVERWEIGHT)
+//		std::cout << "Weight limit exceeded." << std::endl;
+//	else if (Data == SCAL_SUE_NOT_READY)
+//		std::cout << "Scale not ready." << std::endl;
+//	else if (Data == SCAL_SUE_WEIGHT_UNDER_ZERO)
+//		std::cout << "Scale under zero weight." << std::endl;
+//	else
+//		std::cout << "Unknown status [" << Data << "]" << std::endl;
+//
+//	return S_OK;
+//}
 
 std::string ScaleSink::WeightFormat(int weight)
 {
@@ -164,4 +164,46 @@ std::string ScaleSink::UnitAbbreviation(int units)
 	}
 
 	return unitStr;
+}
+
+HRESULT ScaleSink::StatusUpdateEvent(long Data)
+{
+	std::cout << "WEIGHT : " << Data << std::endl;
+
+	// Get current weight and unit
+	int rawWeight = scale.ScaleLiveWeight;
+	int units = scale.WeightUnits;
+	double kg = rawWeight * 0.001;
+	std::string unitStr = UnitAbbreviation(units);
+
+	// Broadcast to all TCP clients
+	if (m_tcpServer) {
+		if (Data == SCAL_SUE_STABLE_WEIGHT || Data == SCAL_SUE_WEIGHT_ZERO) {
+			m_tcpServer->broadcastWeight(kg, unitStr, true);
+			std::cout << WeightFormat(rawWeight) << " (STABLE)" << std::endl;
+		}
+		else if (Data == SCAL_SUE_WEIGHT_UNSTABLE) {
+			m_tcpServer->broadcastWeight(kg, unitStr, false);
+			m_tcpServer->broadcastStatus("Unstable");
+			std::cout << "Scale weight unstable" << std::endl;
+		}
+		else if (Data == SCAL_SUE_WEIGHT_OVERWEIGHT) {
+			m_tcpServer->broadcastError("Overweight");
+			std::cout << "Weight limit exceeded." << std::endl;
+		}
+		else if (Data == SCAL_SUE_NOT_READY) {
+			m_tcpServer->broadcastStatus("Not ready");
+			std::cout << "Scale not ready." << std::endl;
+		}
+		else if (Data == SCAL_SUE_WEIGHT_UNDER_ZERO) {
+			m_tcpServer->broadcastStatus("Under zero");
+			std::cout << "Scale under zero weight." << std::endl;
+		}
+		else {
+			m_tcpServer->broadcastStatus("Unknown status: " + std::to_string(Data));
+			std::cout << "Unknown status [" << Data << "]" << std::endl;
+		}
+	}
+
+	return S_OK;
 }
