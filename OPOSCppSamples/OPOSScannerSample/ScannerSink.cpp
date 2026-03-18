@@ -2,17 +2,29 @@
 #include "ScannerSink.h"
 
 
-ScannerSink::ScannerSink(OposScanner_CCO::IOPOSScanner& scannerObject, const std::string& profileName)
+//ScannerSink::ScannerSink(OposScanner_CCO::IOPOSScanner& scannerObject, const std::string& profileName)
+//	: scanner(scannerObject)
+//	, ifType(Undefined)
+//	, ref(0)
+//{
+//	if ((profileName == USBOEM_SCANNER_HANDHELD) || (profileName == USBOEM_SCANNER_FIXED_RETAIL))
+//		ifType = UsbOem;
+//	else if ((profileName == USBCOM_SCANNER_ANY) || (profileName == RS232_SCANNER_ANY))
+//		ifType = Serial;
+//	else if (profileName == RS232SC_SCANNER_FIXED_RETAIL)
+//		ifType = SingleCable;
+//}
+
+
+ScannerSink::ScannerSink(OposScanner_CCO::IOPOSScanner& scannerObject,
+	const std::string& profileName,
+	SimpleTCPServer* tcpServer)
 	: scanner(scannerObject)
 	, ifType(Undefined)
 	, ref(0)
+	, m_tcpServer(tcpServer)   // add this
 {
-	if ((profileName == USBOEM_SCANNER_HANDHELD) || (profileName == USBOEM_SCANNER_FIXED_RETAIL))
-		ifType = UsbOem;
-	else if ((profileName == USBCOM_SCANNER_ANY) || (profileName == RS232_SCANNER_ANY))
-		ifType = Serial;
-	else if (profileName == RS232SC_SCANNER_FIXED_RETAIL)
-		ifType = SingleCable;
+	// removed all profile checks — TableScanner only
 }
 
 // IUnknown methods
@@ -114,9 +126,15 @@ IFACEMETHODIMP ScannerSink::Invoke(DISPID dispid, REFIID riid, LCID lcid,
 // _IOPOSScannerEvents methods
 HRESULT ScannerSink::DataEvent(long Status)
 {
-	std::cout << "Data: " << scanner.ScanDataLabel << std::endl;
-	// scanner.DataEventEnabled is set to false when a DataEvent is invoked
-	// and so the we must reset it to true to continue recieving DataEvents.
+	std::string barcode = (const char*)_bstr_t(scanner.ScanDataLabel);
+	std::cout << "Scan: " << barcode << std::endl;
+
+	if (m_tcpServer) {
+		m_tcpServer->broadcast(
+			"{\"type\":\"barcode\",\"value\":\"" + barcode + "\"}"
+		);
+	}
+
 	scanner.DataEventEnabled = true;
 	return S_OK;
 }

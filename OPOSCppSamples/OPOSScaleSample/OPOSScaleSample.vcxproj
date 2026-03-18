@@ -84,6 +84,7 @@
   <ItemGroup>
     <ClCompile Include="main.cpp" />
     <ClCompile Include="ScaleSink.cpp" />
+    <ClCompile Include="ScannerSink.cpp" />
     <ClCompile Include="SimpleTCPServer.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -91,6 +92,7 @@
     <ClInclude Include="Opos.h" />
     <ClInclude Include="OposScal.h" />
     <ClInclude Include="ScaleSink.h" />
+    <ClInclude Include="ScannerSink.h" />
     <ClInclude Include="SimpleTCPServer.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

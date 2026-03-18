@@ -17,11 +17,12 @@ int main()
     // in ScannerSink.cpp
     std::vector<std::string> keys =
     {
-        USBCOM_SCANNER_ANY,
-        USBOEM_SCANNER_HANDHELD,
-        USBOEM_SCANNER_FIXED_RETAIL,
-        RS232_SCANNER_ANY,
-        RS232SC_SCANNER_FIXED_RETAIL
+        TABLE_SCANNER_ANY
+        //USBCOM_SCANNER_ANY,
+        //USBOEM_SCANNER_HANDHELD,
+        //USBOEM_SCANNER_FIXED_RETAIL,
+        //RS232_SCANNER_ANY,
+        //RS232SC_SCANNER_FIXED_RETAIL
     };
 
     // Initialize COM.

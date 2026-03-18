@@ -199,6 +199,20 @@ void SimpleTCPServer::broadcastStatus(const std::string& status) {
     }
 }
 
+void SimpleTCPServer::broadcast(const std::string& message) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (auto it = m_clients.begin(); it != m_clients.end(); ) {
+        std::string msg = message + "\n";
+        int result = send(*it, msg.c_str(), msg.length(), 0);
+        if (result == SOCKET_ERROR) {
+            closesocket(*it);
+            it = m_clients.erase(it);
+        }
+        else {
+            ++it;
+        }
+    }
+}
 void SimpleTCPServer::broadcastError(const std::string& error) {
     std::lock_guard<std::mutex> lock(m_mutex);
 

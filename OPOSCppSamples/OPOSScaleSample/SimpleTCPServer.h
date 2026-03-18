@@ -36,6 +36,7 @@ public:
     void broadcastStatus(const std::string& status);
     void broadcastError(const std::string& error);
     void sendToClient(SOCKET client, const std::string& message);
+    void broadcast(const std::string& message); 
 
     // Set command handler
     void setCommandHandler(CommandHandler handler) { m_commandHandler = handler; }
