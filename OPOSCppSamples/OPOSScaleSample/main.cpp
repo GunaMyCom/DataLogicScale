@@ -83,6 +83,7 @@ void disconnectScanner()
 
 bool connectScanner()
 {
+    std::cout << "Trying to Connecting Scale" << std::endl;
     HRESULT hr = g_scanner.CreateInstance("OPOS.Scanner");
     if (FAILED(hr)) {
         std::cout << "CreateInstance OPOS.Scanner failed: 0x"
@@ -156,7 +157,7 @@ bool connectToScale(const std::string& profile, SOCKET replyClient)
 {
     // Already connected — just reply success, don't disconnect/reconnect
     if (g_scale && g_scale->Claimed) {
-        std::cout << "Scale already connected: " << g_currentProfile << std::endl;
+        std::cout << "[connectToScale] Already connected: " << g_currentProfile << std::endl;
         if (g_tcpServer && replyClient != INVALID_SOCKET)
             g_tcpServer->sendToClient(replyClient,
                 "{\"type\":\"response\",\"status\":\"success\","
@@ -166,13 +167,13 @@ bool connectToScale(const std::string& profile, SOCKET replyClient)
 
     // Create OPOS.Scale COM object (must be on same thread as CoInitialize)
     if (!g_scale) {
+        std::cout << "[connectToScale] Creating OPOS.Scale COM instance..." << std::endl;
         HRESULT hr = g_scale.CreateInstance("OPOS.Scale");
         if (FAILED(hr)) {
-            std::cout << "CreateInstance OPOS.Scale failed: 0x"
+            std::cout << "[connectToScale] CreateInstance OPOS.Scale FAILED: 0x"
                 << std::hex << hr << std::dec << std::endl;
             if (g_tcpServer) {
-                std::string err = "Failed to create OPOS Scale object";
-                g_tcpServer->broadcastError(err);
+                g_tcpServer->broadcastError("Failed to create OPOS Scale object");
                 if (replyClient != INVALID_SOCKET)
                     g_tcpServer->sendToClient(replyClient,
                         "{\"type\":\"response\",\"status\":\"error\","
@@ -180,7 +181,11 @@ bool connectToScale(const std::string& profile, SOCKET replyClient)
             }
             return false;
         }
-        std::cout << "OPOS.Scale COM object created OK" << std::endl;
+        std::cout << "[connectToScale] OPOS.Scale COM object created OK (hr=0x"
+            << std::hex << hr << std::dec << ")" << std::endl;
+    }
+    else {
+        std::cout << "[connectToScale] Reusing existing OPOS.Scale COM instance." << std::endl;
     }
 
     // Build profile list to try
@@ -191,38 +196,50 @@ bool connectToScale(const std::string& profile, SOCKET replyClient)
     else {
         profiles = { "TableScale" };
     }
+    std::cout << "[connectToScale] Will attempt " << profiles.size() << " profile(s)." << std::endl;
 
     // Try each profile
     bool claimed = false;
     for (const auto& p : profiles) {
-        std::cout << "Trying profile: " << p << " ... " << std::flush;
+        std::cout << "[connectToScale] Trying profile: '" << p << "'" << std::endl;
         try {
             long rc = g_scale->Open(p.c_str());
+            std::cout << "[connectToScale]   Open('" << p << "') RC=" << rc
+                << (rc == OPOS_SUCCESS ? " (OPOS_SUCCESS)" : " (FAILED)") << std::endl;
             if (rc != OPOS_SUCCESS) {
-                std::cout << "Open failed RC=" << rc << std::endl;
                 continue;
             }
+
+            std::cout << "[connectToScale]   Calling ClaimDevice(1000)..." << std::endl;
             g_scale->ClaimDevice(1000);
             if (g_scale->Claimed) {
                 claimed = true;
                 g_currentProfile = p;
-                std::cout << "SUCCESS!" << std::endl;
+                std::cout << "[connectToScale]   ClaimDevice SUCCESS for '" << p << "'" << std::endl;
                 break;
             }
             else {
-                std::cout << "Claim failed" << std::endl;
+                std::cout << "[connectToScale]   ClaimDevice FAILED (device not claimed) for '" << p << "'" << std::endl;
                 g_scale->Close();
             }
         }
         catch (_com_error& e) {
-            std::cout << "COM error: " << e.ErrorMessage() << std::endl;
+            std::cout << "[connectToScale]   COM error on profile '" << p << "': "
+                << e.ErrorMessage() << " (hr=0x" << std::hex << e.Error() << std::dec << ")" << std::endl;
+            try { g_scale->Close(); }
+            catch (...) {
+                std::cout << "[connectToScale]   (also failed to Close() cleanly after error)" << std::endl;
+            }
+        }
+        catch (...) {
+            std::cout << "[connectToScale]   Unknown non-COM exception on profile '" << p << "'" << std::endl;
             try { g_scale->Close(); }
             catch (...) {}
         }
     }
 
     if (!claimed) {
-        std::cout << "Failed to connect to any scale." << std::endl;
+        std::cout << "[connectToScale] Failed to connect to any scale profile." << std::endl;
         if (g_tcpServer) {
             g_tcpServer->broadcastError("Could not connect to any scale profile");
             if (replyClient != INVALID_SOCKET)
@@ -233,7 +250,7 @@ bool connectToScale(const std::string& profile, SOCKET replyClient)
         return false;
     }
 
-    std::cout << "Connected to: " << g_currentProfile << std::endl;
+    std::cout << "[connectToScale] Connected to: " << g_currentProfile << std::endl;
     if (g_tcpServer)
         g_tcpServer->broadcastStatus("Connected to " + g_currentProfile);
 
@@ -241,26 +258,63 @@ bool connectToScale(const std::string& profile, SOCKET replyClient)
     // Setup event sink (connection point)
     // ------------------------------------------------------------------
     IConnectionPointContainer* cpc = nullptr;
-    if (g_scale->QueryInterface(IID_IConnectionPointContainer, (void**)&cpc) == S_OK) {
-        if (cpc->FindConnectionPoint(__uuidof(OposScale_CCO::_IOPOSScaleEvents), &g_cp) == S_OK) {
+    HRESULT qiHr = g_scale->QueryInterface(IID_IConnectionPointContainer, (void**)&cpc);
+    std::cout << "[connectToScale] QueryInterface(IConnectionPointContainer) hr=0x"
+        << std::hex << qiHr << std::dec << std::endl;
 
+    if (qiHr == S_OK) {
+        HRESULT fcpHr = cpc->FindConnectionPoint(__uuidof(OposScale_CCO::_IOPOSScaleEvents), &g_cp);
+        std::cout << "[connectToScale] FindConnectionPoint(_IOPOSScaleEvents) hr=0x"
+            << std::hex << fcpHr << std::dec << std::endl;
+
+        if (fcpHr == S_OK) {
             g_sink = new ScaleSink(*g_scale, g_tcpServer);
-            g_cp->Advise(g_sink, &g_cookie);
+            HRESULT adviseHr = g_cp->Advise(g_sink, &g_cookie);
+            std::cout << "[connectToScale] Advise() hr=0x" << std::hex << adviseHr << std::dec
+                << ", cookie=" << g_cookie << std::endl;
 
-            if (g_scale->CapStatusUpdate) {
-                g_scale->StatusNotify = SCAL_SN_ENABLED;
-                if (g_scale->ResultCode == OPOS_SUCCESS) {
-                    g_scale->DeviceEnabled = true;
-                    if (g_scale->DeviceEnabled) {
-                        g_scale->DataEventEnabled = true;
-                        std::cout << "Live weighing enabled." << std::endl;
-                        if (g_tcpServer)
-                            g_tcpServer->broadcastStatus("Live weighing active on " + g_currentProfile);
+            try {
+                bool capStatusUpdate = g_scale->CapStatusUpdate;
+                std::cout << "[connectToScale] CapStatusUpdate=" << (capStatusUpdate ? "true" : "false") << std::endl;
+
+                if (capStatusUpdate) {
+                    g_scale->StatusNotify = SCAL_SN_ENABLED;
+                    long resultCode = g_scale->ResultCode;
+                    std::cout << "[connectToScale] StatusNotify set, ResultCode=" << resultCode << std::endl;
+
+                    if (resultCode == OPOS_SUCCESS) {
+                        g_scale->DeviceEnabled = true;
+                        bool enabled = g_scale->DeviceEnabled;
+                        std::cout << "[connectToScale] DeviceEnabled set -> readback=" << (enabled ? "true" : "false") << std::endl;
+
+                        if (enabled) {
+                            g_scale->DataEventEnabled = true;
+                            std::cout << "[connectToScale] Live weighing enabled." << std::endl;
+                            if (g_tcpServer)
+                                g_tcpServer->broadcastStatus("Live weighing active on " + g_currentProfile);
+                        }
                     }
                 }
             }
+            catch (_com_error& e) {
+                std::cout << "[connectToScale] COM error enabling live weighing: "
+                    << e.ErrorMessage() << " (hr=0x" << std::hex << e.Error() << std::dec << ")"
+                    << " — scale is connected but live events may not be active." << std::endl;
+            }
+            catch (...) {
+                std::cout << "[connectToScale] Unknown exception enabling live weighing "
+                    << "— scale is connected but live events may not be active." << std::endl;
+            }
+        }
+        else {
+            std::cout << "[connectToScale] WARNING: no connection point found for scale events — "
+                << "live weighing/status updates will NOT work." << std::endl;
         }
         cpc->Release();
+    }
+    else {
+        std::cout << "[connectToScale] WARNING: scale object does not support IConnectionPointContainer — "
+            << "live weighing/status updates will NOT work." << std::endl;
     }
 
     // Reply to the client that requested connect
@@ -271,6 +325,128 @@ bool connectToScale(const std::string& profile, SOCKET replyClient)
 
     return true;
 }
+
+//bool connectToScale(const std::string& profile, SOCKET replyClient)
+//{
+//    // Already connected — just reply success, don't disconnect/reconnect
+//    if (g_scale && g_scale->Claimed) {
+//        std::cout << "Scale already connected: " << g_currentProfile << std::endl;
+//        if (g_tcpServer && replyClient != INVALID_SOCKET)
+//            g_tcpServer->sendToClient(replyClient,
+//                "{\"type\":\"response\",\"status\":\"success\","
+//                "\"message\":\"Connected to scale\",\"profile\":\"" + g_currentProfile + "\"}");
+//        return true;
+//    }
+//
+//    // Create OPOS.Scale COM object (must be on same thread as CoInitialize)
+//    if (!g_scale) {
+//        HRESULT hr = g_scale.CreateInstance("OPOS.Scale");
+//        if (FAILED(hr)) {
+//            std::cout << "CreateInstance OPOS.Scale failed: 0x"
+//                << std::hex << hr << std::dec << std::endl;
+//            if (g_tcpServer) {
+//                std::string err = "Failed to create OPOS Scale object";
+//                g_tcpServer->broadcastError(err);
+//                if (replyClient != INVALID_SOCKET)
+//                    g_tcpServer->sendToClient(replyClient,
+//                        "{\"type\":\"response\",\"status\":\"error\","
+//                        "\"message\":\"Failed to create OPOS COM object\"}");
+//            }
+//            return false;
+//        }
+//        std::cout << "OPOS.Scale COM object created OK" << std::endl;
+//    }
+//
+//    // Build profile list to try
+//    std::vector<std::string> profiles;
+//    if (!profile.empty()) {
+//        profiles.push_back(profile);
+//    }
+//    else {
+//        profiles = { "TableScale" };
+//    }
+//
+//    // Try each profile
+//    bool claimed = false;
+//    for (const auto& p : profiles) {
+//        std::cout << "Trying profile: " << p << " ... " << std::flush;
+//        try {
+//            long rc = g_scale->Open(p.c_str());
+//            if (rc != OPOS_SUCCESS) {
+//                std::cout << "Open failed RC=" << rc << std::endl;
+//                continue;
+//            }
+//            g_scale->ClaimDevice(1000);
+//            if (g_scale->Claimed) {
+//                claimed = true;
+//                g_currentProfile = p;
+//                std::cout << "SUCCESS!" << std::endl;
+//                break;
+//            }
+//            else {
+//                std::cout << "Claim failed" << std::endl;
+//                g_scale->Close();
+//            }
+//        }
+//        catch (_com_error& e) {
+//            std::cout << "COM error: " << e.ErrorMessage() << std::endl;
+//            try { g_scale->Close(); }
+//            catch (...) {}
+//        }
+//    }
+//
+//    if (!claimed) {
+//        std::cout << "Failed to connect to any scale." << std::endl;
+//        if (g_tcpServer) {
+//            g_tcpServer->broadcastError("Could not connect to any scale profile");
+//            if (replyClient != INVALID_SOCKET)
+//                g_tcpServer->sendToClient(replyClient,
+//                    "{\"type\":\"response\",\"status\":\"error\","
+//                    "\"message\":\"Failed to connect to scale\"}");
+//        }
+//        return false;
+//    }
+//
+//    std::cout << "Connected to: " << g_currentProfile << std::endl;
+//    if (g_tcpServer)
+//        g_tcpServer->broadcastStatus("Connected to " + g_currentProfile);
+//
+//    // ------------------------------------------------------------------
+//    // Setup event sink (connection point)
+//    // ------------------------------------------------------------------
+//    IConnectionPointContainer* cpc = nullptr;
+//    if (g_scale->QueryInterface(IID_IConnectionPointContainer, (void**)&cpc) == S_OK) {
+//        if (cpc->FindConnectionPoint(__uuidof(OposScale_CCO::_IOPOSScaleEvents), &g_cp) == S_OK) {
+//
+//            g_sink = new ScaleSink(*g_scale, g_tcpServer);
+//            g_cp->Advise(g_sink, &g_cookie);
+//
+//            if (g_scale->CapStatusUpdate) {
+//                g_scale->StatusNotify = SCAL_SN_ENABLED;
+//                if (g_scale->ResultCode == OPOS_SUCCESS) {
+//                    g_scale->DeviceEnabled = true;
+//                    if (g_scale->DeviceEnabled) {
+//                        g_scale->DataEventEnabled = true;
+//                        std::cout << "Live weighing enabled." << std::endl;
+//                        if (g_tcpServer)
+//                            g_tcpServer->broadcastStatus("Live weighing active on " + g_currentProfile);
+//                    }
+//                }
+//            }
+//        }
+//        cpc->Release();
+//    }
+//
+//    // Reply to the client that requested connect
+//    if (g_tcpServer && replyClient != INVALID_SOCKET)
+//        g_tcpServer->sendToClient(replyClient,
+//            "{\"type\":\"response\",\"status\":\"success\","
+//            "\"message\":\"Connected to scale\",\"profile\":\"" + g_currentProfile + "\"}");
+//
+//    return true;
+//}
+
+
 // ---------------------------------------------------------------------------
 // Enable live weighing (call from main thread)
 // ---------------------------------------------------------------------------
@@ -454,7 +630,7 @@ int main()
 
     connectToScale("TableScale", INVALID_SOCKET);
     connectScanner();
-    std::cout << "TCP Server on port 8080 — ready." << std::endl;
+    std::cout << "TCP Server on port 8080 : ready." << std::endl;
     std::cout << "Commands: connect, disconnect, status, read_weight, enable_live" << std::endl;
     std::cout << "Press Ctrl+C to stop." << std::endl;
     std::cout << "==========================================" << std::endl;

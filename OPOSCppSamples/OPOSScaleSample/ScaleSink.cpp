@@ -148,9 +148,24 @@ std::string ScaleSink::UnitAbbreviation(int units)
 HRESULT ScaleSink::StatusUpdateEvent(long Data)
 {
 	std::cout << "WEIGHT : " << Data << std::endl;
+	int rawWeight = 0;
+	int units = 0;
+	try {
+		rawWeight = scale.ScaleLiveWeight;
+		units = scale.WeightUnits;
+	}
+	catch (_com_error& e) {
+		std::cout << "StatusUpdateEvent: property read failed: "
+			<< e.ErrorMessage() << std::endl;
+		return S_OK;   // swallow it, don't propagate across the COM boundary
+	}
+	catch (...) {
+		std::cout << "StatusUpdateEvent: unknown exception on property read" << std::endl;
+		return S_OK;
+	}
 
-	int rawWeight = scale.ScaleLiveWeight;
-	int units = scale.WeightUnits;
+
+
 	double kg = rawWeight * 0.001;
 	std::string unitStr = UnitAbbreviation(units);
 
